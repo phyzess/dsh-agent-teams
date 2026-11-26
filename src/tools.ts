@@ -661,10 +661,7 @@ export function stagedPlanFeedbackContext(teamName: string): string {
  * @param ctx - the plugin context (injects `tools`).
  * @param config - resolved tool config.
  */
-export function registerAgentTeamsTools(ctx: Context, config: ToolsConfig): AgentTeamsRuntime {
-  // Own the lazy worker before any asynchronous tool/route callback can race
-  // with unload. Late callbacks retain a closed service and fail safely.
-  const auditor = workspaceAuditor(ctx)
+export function registerAgentTeamsTools(ctx: Context, config: ToolsConfig, auditor = workspaceAuditor(ctx)): AgentTeamsRuntime {
   installRetiredMemberGuard(ctx, config.stateDir)
   installMemberDelegationGuard(ctx, config.stateDir, config.memberMaxDepth ?? 0)
   installMailboxAdmission(ctx, config.stateDir)

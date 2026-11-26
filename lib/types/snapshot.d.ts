@@ -8,6 +8,7 @@
  * @module dsh-agent-teams/snapshot
  */
 import type { Context } from '@deepseek-ai/cordis';
+import type { WorkspaceAuditService } from './workspace-audit-service.ts';
 import type { MemberStatus, TeamState } from './types.ts';
 /** Visual task state for the activity panel. */
 export type VisualTaskState = 'blocked' | 'open' | 'claimed' | 'running' | 'completed' | 'failed' | 'cancelled';
@@ -91,7 +92,10 @@ export interface TeamSnapshotOptions {
      * audits the current bytes behind every recorded verdict, so the panel and
      * the model-facing status tool cannot report different delivery verdicts.
      */
-    readonly workspacePath?: string;
+    readonly audit?: {
+        readonly workspacePath: string;
+        readonly auditor: WorkspaceAuditService;
+    };
 }
 /** Compact `provider/model` route for the activity panel, or just the model. */
 export declare function memberModelRoute(member: {
@@ -111,6 +115,7 @@ export declare function assembleTeamSnapshot(ctx: Context, stateRoot: string, wo
  * Collect live teams under the given workspace state roots.
  * @param ctx - the plugin context.
  * @param roots - `{ workspace, stateRoot }` pairs (resolved absolute roots).
+ * @param auditor - the auditor owned by the current plugin activation.
  * @param captainSessionId - when present, assemble only the requested captain's teams.
  * @param summary - omit editor-only text from running teams.
  * @returns the snapshots in stable order (workspace, then team id).
@@ -119,7 +124,7 @@ export declare function collectTeamsActivity(ctx: Context, roots: readonly {
     workspace: string;
     stateRoot: string;
     workspacePath?: string;
-}[], captainSessionId?: string, summary?: boolean): Promise<TeamActivitySnapshot[]>;
+}[], auditor: WorkspaceAuditService, captainSessionId?: string, summary?: boolean): Promise<TeamActivitySnapshot[]>;
 /**
  * Collect archived teams under the given workspace state roots (the
  * `archive/` subdirectory of each state root). Used by the historic panel

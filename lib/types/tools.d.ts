@@ -109,7 +109,7 @@ export declare function stagedPlanFeedbackContext(teamName: string): string;
  * @param ctx - the plugin context (injects `tools`).
  * @param config - resolved tool config.
  */
-export declare function registerAgentTeamsTools(ctx: Context, config: ToolsConfig): AgentTeamsRuntime;
+export declare function registerAgentTeamsTools(ctx: Context, config: ToolsConfig, auditor?: import("./workspace-audit-service.ts").WorkspaceAuditService): AgentTeamsRuntime;
 export declare function applyQualityFollowUp(team: TeamState, closed: TeamTask, snapshotPaths?: (paths: readonly string[]) => ArtifactSnapshot, pathExists?: (path: string) => boolean): {
     created: TeamTask[];
     escalated: boolean;

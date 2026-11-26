@@ -39,7 +39,8 @@ async function fixture() {
   const dispose = []
   const ctx = { agents: { get() {} }, logger: { warn(message) { throw new Error(message) } }, effect(setup) { const cleanup = setup(); if (cleanup) dispose.push(cleanup); return () => {} } }
   const roots = [{ workspace: 'fixture', workspacePath: workspace, stateRoot }]
-  return { workspace, stateRoot, file, team, ctx, roots, async dispose() { for (const cleanup of dispose) await cleanup(); await rm(workspace, { recursive: true, force: true }) } }
+  const auditor = workspaceAuditor(ctx)
+  return { workspace, stateRoot, file, team, ctx, roots, auditor, async dispose() { for (const cleanup of dispose) await cleanup(); await rm(workspace, { recursive: true, force: true }) } }
 }
 
 test('#336 state polling hashes on a worker while retaining a passing byte-bound review', async () => {
@@ -52,7 +53,7 @@ test('#336 state polling hashes on a worker while retaining a passing byte-bound
   fs.closeSync = function(fd) { handles.delete(fd); return original.closeSync.call(this, fd) }
   syncBuiltinESMExports()
   try {
-    const [snapshot] = await collectTeamsActivity(f.ctx, f.roots)
+    const [snapshot] = await collectTeamsActivity(f.ctx, f.roots, f.auditor)
     assert.equal(snapshot.delivery.ok, true)
     assert.equal(snapshot.deliverable, true)
     assert.equal(hostBytesRead, 0, 'state polling performed synchronous artifact reads on the host event loop')
@@ -101,8 +102,8 @@ test('status reads and acknowledges only mail belonging to the authorized partic
     await appendMailbox(f.stateRoot, f.team.id, 'captain', captainMail)
     await appendMailbox(f.stateRoot, f.team.id, 'worker', memberMail)
     await appendFile(join(f.stateRoot, f.team.id, 'inbox', 'worker.jsonl'), '{invalid}\n')
-    registerAgentTeamsTools(ctx, { stateDir: '.agent-teams', memberProvider: 'spawn', memberMaxDepth: 1, maxMembers: 8, profiles: {} })
     const service = workspaceAuditor(ctx)
+    registerAgentTeamsTools(ctx, { stateDir: '.agent-teams', memberProvider: 'spawn', memberMaxDepth: 1, maxMembers: 8, profiles: {} }, service)
     const audit = service.audit.bind(service)
     service.audit = async (...args) => {
       starts.shift()?.resolve()
@@ -173,14 +174,14 @@ test('#336 path/scope overlap reads the file once within each audit, and every l
 test('#336 the next poll detects same-size rewrites with a restored mtime and no team.json edit', async () => {
   const f = await fixture()
   try {
-    assert.equal((await collectTeamsActivity(f.ctx, f.roots))[0].delivery.ok, true)
+    assert.equal((await collectTeamsActivity(f.ctx, f.roots, f.auditor))[0].delivery.ok, true)
     const before = fs.statSync(f.file)
     const teamBytes = fs.readFileSync(join(f.stateRoot, f.team.id, 'team.json'))
     await writeFile(f.file, Buffer.alloc(before.size, 66))
     fs.utimesSync(f.file, before.atime, before.mtime)
     assert.equal(fs.statSync(f.file).mtimeMs, before.mtimeMs)
     assert.deepEqual(fs.readFileSync(join(f.stateRoot, f.team.id, 'team.json')), teamBytes)
-    const [snapshot] = await collectTeamsActivity(f.ctx, f.roots)
+    const [snapshot] = await collectTeamsActivity(f.ctx, f.roots, f.auditor)
     assert.equal(snapshot.delivery.ok, false)
     assert.equal(snapshot.deliverable, false)
     assert.match(snapshot.tasks.find(t => t.id === 't2').verdictStale, /changed/)
@@ -196,7 +197,7 @@ test('#336 a poll after an artifact edit cannot join a result awaiting team reva
   const submittedSecond = Promise.withResolvers()
   let reads = 0
   let submissions = 0
-  const service = workspaceAuditor(f.ctx)
+  const service = f.auditor
   const audit = service.audit.bind(service)
   service.audit = (...args) => {
     const result = audit(...args)
@@ -212,10 +213,10 @@ test('#336 a poll after an artifact edit cannot join a result awaiting team reva
   }
   syncBuiltinESMExports()
   try {
-    const first = collectTeamsActivity(f.ctx, f.roots, 'captain', true)
+    const first = collectTeamsActivity(f.ctx, f.roots, f.auditor, 'captain', true)
     await revalidating.promise
     await writeFile(f.file, Buffer.alloc(128 * 1024, 66))
-    const second = collectTeamsActivity(f.ctx, f.roots, 'captain', true)
+    const second = collectTeamsActivity(f.ctx, f.roots, f.auditor, 'captain', true)
     await submittedSecond.promise
     resumeRevalidation.resolve()
     const [[before], [after]] = await Promise.all([first, second])
@@ -382,6 +383,24 @@ for (const mode of ['crash', 'exit', 'invalid', 'hang']) test(`#336 worker ${mod
     assert(audit.gaps.length > 0)
     assert.match(audit.gaps[0].reason, { crash: /controlled worker crash/, exit: /exited \(1\)/, invalid: /incomplete evidence/, hang: /timed out/ }[mode])
   } finally { await service.dispose(); await f.dispose() }
+})
+
+test('Cordis restart restores current file audits without reviving old callbacks', async () => {
+  const f = await fixture()
+  const host = new Context()
+  let service
+  try {
+    const fiber = host.plugin({ apply(ctx) { service = workspaceAuditor(ctx) } })
+    await fiber.await()
+    const old = service
+    const audit = owner => owner.audit(f.workspace, f.team, f.stateRoot)
+    assert.equal(canDeclareDelivery(f.team, await audit(old)).ok, true)
+    await fiber.restart()
+    assert.match((await audit(old)).gaps[0].reason, /disposed/)
+    assert.equal(canDeclareDelivery(f.team, await audit(service)).ok, true)
+    await writeFile(f.file, Buffer.alloc(128 * 1024, 66))
+    assert.equal(canDeclareDelivery(f.team, await audit(service)).ok, false)
+  } finally { await host.fiber.dispose(); await f.dispose() }
 })
 
 test('#336 Cordis unload cancels its owned worker and reload gets a fresh audit service', async () => {

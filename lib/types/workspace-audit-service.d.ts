@@ -31,5 +31,5 @@ export declare class WorkspaceAuditService {
     /** Unload cancels active/queued work; late replies can never restore a pass. */
     dispose(): Promise<void>;
 }
-/** Share tools/panel work and release the worker with its Cordis owner. */
+/** Create the shared auditor for one plugin activation, not one Context. */
 export declare function workspaceAuditor(ctx: Context): WorkspaceAuditService;

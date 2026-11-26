@@ -13,7 +13,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { memberActivity } from './members.ts'
 import { canDeclareDelivery, describeQualityLoop, verdictAuditNotes } from './quality-gates.ts'
-import { workspaceAuditor } from './workspace-audit-service.ts'
+import type { WorkspaceAuditService } from './workspace-audit-service.ts'
 import {
   CAPTAIN_KEY, listArchivedTeamIds, readArchivedTeam, readUnreadMailbox, readTeam,
   taskDepthsById, taskVisualState,
@@ -103,7 +103,7 @@ export interface TeamSnapshotOptions {
    * audits the current bytes behind every recorded verdict, so the panel and
    * the model-facing status tool cannot report different delivery verdicts.
    */
-  readonly workspacePath?: string
+  readonly audit?: { readonly workspacePath: string; readonly auditor: WorkspaceAuditService }
 }
 
 /** The current task of a member: its first unfinished owned task. */
@@ -187,7 +187,7 @@ export async function assembleTeamSnapshot(
   const captainInbox = await readUnreadMailbox(stateRoot, state.id, CAPTAIN_KEY)
   // The panel must reach the same delivery conclusion as the status tool, so
   // it reads the same current bytes instead of trusting task records alone.
-  const audit = options.workspacePath === undefined ? undefined : await workspaceAuditor(ctx).audit(options.workspacePath, state, stateRoot)
+  const audit = options.audit === undefined ? undefined : await options.audit.auditor.audit(options.audit.workspacePath, state, stateRoot)
   const deliveryCheck = audit === undefined ? canDeclareDelivery(state) : canDeclareDelivery(state, audit)
   const loop = audit === undefined ? describeQualityLoop(state) : describeQualityLoop(state, audit)
   const staleById = new Map<string, string[]>()
@@ -242,6 +242,7 @@ export async function assembleTeamSnapshot(
  * Collect live teams under the given workspace state roots.
  * @param ctx - the plugin context.
  * @param roots - `{ workspace, stateRoot }` pairs (resolved absolute roots).
+ * @param auditor - the auditor owned by the current plugin activation.
  * @param captainSessionId - when present, assemble only the requested captain's teams.
  * @param summary - omit editor-only text from running teams.
  * @returns the snapshots in stable order (workspace, then team id).
@@ -249,6 +250,7 @@ export async function assembleTeamSnapshot(
 export async function collectTeamsActivity(
   ctx: Context,
   roots: readonly { workspace: string; stateRoot: string; workspacePath?: string }[],
+  auditor: WorkspaceAuditService,
   captainSessionId?: string,
   summary = false,
 ): Promise<TeamActivitySnapshot[]> {
@@ -270,7 +272,7 @@ export async function collectTeamsActivity(
         if (state === undefined || (captainSessionId !== undefined && state.captainSessionId !== captainSessionId)) continue
         snapshots.push(await assembleTeamSnapshot(ctx, root.stateRoot, root.workspace, state, {
           summary,
-          ...root.workspacePath === undefined ? {} : { workspacePath: root.workspacePath },
+          ...root.workspacePath === undefined ? {} : { audit: { workspacePath: root.workspacePath, auditor } },
         }))
       } catch {
         ctx.logger.warn(`agent-teams: skipped unreadable team state "${entry.name}" in workspace "${root.workspace}"`)

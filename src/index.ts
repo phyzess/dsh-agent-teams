@@ -38,6 +38,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectArchivedTeamsActivity, collectTeamsActivity } from './snapshot.ts'
+import { workspaceAuditor } from './workspace-audit-service.ts'
 import { findTeamByCaptain } from './state.ts'
 import { leadIdentityOfAsync } from './lineage.ts'
 import { formatProfilesForPrompt, type TeamProfileConfig } from './profiles.ts'
@@ -213,7 +214,8 @@ export function apply(ctx: Context, config: Config): void {
   // member spawn (`spawnMember`), the earliest point the provider list is
   // settled, rather than here.
 
-  const agentTeamsRuntime = registerAgentTeamsTools(ctx, resolved)
+  const auditor = workspaceAuditor(ctx)
+  const agentTeamsRuntime = registerAgentTeamsTools(ctx, resolved, auditor)
   installTeamCapabilities(ctx, {
     stateDir: resolved.stateDir,
     isPendingMember: agentTeamsRuntime.isPendingMember,
@@ -273,7 +275,7 @@ export function apply(ctx: Context, config: Config): void {
       // ?archived=1 serves teams moved to archive/ (post-delete review).
       const snapshots = url.searchParams.get('archived') === '1'
         ? await collectArchivedTeamsActivity(ctx, roots, captainSessionId)
-        : await collectTeamsActivity(ctx, roots, captainSessionId, url.searchParams.get('summary') === '1')
+        : await collectTeamsActivity(ctx, roots, auditor, captainSessionId, url.searchParams.get('summary') === '1')
       writeJsonWithEtag(req, res, JSON.stringify({ teams: snapshots }))
     },
   }), 'agent-teams: activity route')

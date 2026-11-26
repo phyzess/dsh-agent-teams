@@ -164,19 +164,13 @@ export class WorkspaceAuditService {
   }
 }
 
-const owners = new WeakMap<Context, WorkspaceAuditService>()
-
-/** Share tools/panel work and release the worker with its Cordis owner. */
+/** Create the shared auditor for one plugin activation, not one Context. */
 export function workspaceAuditor(ctx: Context): WorkspaceAuditService {
-  let service = owners.get(ctx)
-  if (service !== undefined) return service
-  service = new WorkspaceAuditService()
-  owners.set(ctx, service)
-  const owned = service
+  const service = new WorkspaceAuditService()
   ctx.effect(() => () => {
-    // A reloaded Cordis fiber gets a new Context. Keep this disposed owner's
-    // service so a late callback cannot start new work after unload.
-    return owned.dispose()
+    // Cordis may reuse the Context on restart. Old callbacks keep this closed
+    // instance, while the new activation creates its own.
+    return service.dispose()
   }, 'agent-teams: workspace audit worker')
   return service
 }
